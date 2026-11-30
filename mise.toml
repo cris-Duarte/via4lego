@@ -1,0 +1,41 @@
+min_version = "2026.2.0"
+
+[tools]
+python = "3.12.9"
+node = "22.14.0"
+pnpm = "10.5.0"
+uv = "0.6.4"
+
+[env]
+PYTORCH_ENABLE_MPS_FALLBACK = "1"
+STORAGE_DIR = "{{config_root}}/storage"
+
+[tasks.setup]
+description = "Instala las dependencias bloqueadas y migra la base local"
+run = [
+  "cd backend && uv lock --check && uv sync --frozen && uv run --frozen alembic upgrade head",
+  "cd frontend && pnpm install --frozen-lockfile",
+]
+
+[tasks.dev-backend]
+dir = "backend"
+run = "uv run --frozen --no-sync uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload --ws-max-size 1000000"
+
+[tasks.dev-frontend]
+dir = "frontend"
+run = "pnpm dev --host 127.0.0.1 --port 5173 --strictPort"
+
+[tasks.qa]
+run = [
+  "cd backend && uv run --frozen --no-sync ruff check . && uv run --frozen --no-sync ruff format --check .",
+  "cd backend && uv run --frozen --no-sync mypy app && uv run --frozen --no-sync pytest -v --tb=short",
+  "cd frontend && pnpm lint && pnpm typecheck && pnpm test:run && pnpm build",
+]
+
+[tasks.e2e]
+dir = "frontend"
+run = "pnpm test:e2e"
+
+[tasks.benchmark]
+dir = "backend"
+run = "uv run --frozen --no-sync python -m app.benchmark"
