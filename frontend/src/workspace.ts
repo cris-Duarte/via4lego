@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-type View = 'scan' | 'inventory';
+type View = 'scan' | 'inventory' | 'live-count';
 
 type Workspace = {
   kitId: string | null;

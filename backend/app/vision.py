@@ -3,7 +3,7 @@ import io
 import logging
 import os
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -132,11 +132,21 @@ def calibrate(by_id: MarkerCorners) -> Calibration | None:
 
 
 @dataclass(frozen=True)
+class PieceShape:
+    short_side: float
+    long_side: float
+    mask: Pixels
+    holes: int
+    area: float
+
+
+@dataclass(frozen=True)
 class Geometry:
     box: Box
     collision: bool
     length_mm: float | None
     lab: tuple[float, float, float] | None
+    shape: PieceShape | None = None
 
 
 @dataclass(frozen=True)
@@ -171,6 +181,31 @@ def mint_mask(frame: Pixels) -> NDArray[np.uint8]:
     return np.asarray(mint, dtype=np.uint8)
 
 
+def describe_shape(mask: Pixels, contour: NDArray[np.int32], unit: float) -> PieceShape | None:
+    center, sides, angle = cv2.minAreaRect(contour)
+    short, long = sorted(sides)
+    area = cv2.countNonZero(mask)
+    if short < 5 or area < 36:
+        return None
+    transform = cv2.getRotationMatrix2D(center, angle, 56 / long)
+    transform[0, 2] += 32 - center[0]
+    transform[1, 2] += 32 - center[1]
+    canonical = np.asarray(
+        cv2.warpAffine(mask, transform, (64, 64), flags=cv2.INTER_NEAREST),
+        dtype=np.uint8,
+    )
+    borders, hierarchy = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    holes = (
+        sum(
+            parent >= 0 and cv2.contourArea(border) >= max(6, area * 0.008)
+            for border, (_, _, _, parent) in zip(borders, hierarchy[0], strict=True)
+        )
+        if hierarchy is not None
+        else 0
+    )
+    return PieceShape(short / unit, long / unit, canonical, holes, area / unit**2)
+
+
 def component_geometry(
     frame: Pixels,
     mint: Pixels,
@@ -179,6 +214,7 @@ def component_geometry(
     live: bool,
     mat: Pixels | None,
     marker_centers: list[tuple[float, float]],
+    describe: bool = False,
 ) -> tuple[list[Geometry], str | None]:
     height, width = frame.shape[:2]
     if cv2.countNonZero(mint) < width * height * 0.12:
@@ -189,7 +225,10 @@ def component_geometry(
     foreground = cv2.morphologyEx(foreground, cv2.MORPH_OPEN, OPENING_KERNEL)
     contours, _ = cv2.findContours(foreground, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     min_area = (scale or max(1.0, width / MAT_WIDTH)) ** 2 * 7
-    lab_frame = None if live else cv2.cvtColor(frame, cv2.COLOR_RGB2LAB)
+    lab_frame = cv2.cvtColor(frame, cv2.COLOR_RGB2LAB) if describe or not live else None
+    mat_border = (
+        cv2.subtract(mat, cv2.erode(mat, OPENING_KERNEL)) if describe and mat is not None else None
+    )
     result = []
     for contour in contours:
         area = cv2.contourArea(contour)
@@ -210,6 +249,10 @@ def component_geometry(
         hull = cv2.convexHull(contour)
         solidity = area / max(cv2.contourArea(hull), 1)
         collision = boundary or (large_cores > 1 and solidity < 0.86)
+        if mat_border is not None and cv2.countNonZero(
+            cv2.bitwise_and(local, mat_border[y : y + h, x : x + w])
+        ):
+            collision = True
         color = None
         if lab_frame is not None:
             values = lab_frame[y : y + h, x : x + w][local > 0]
@@ -223,7 +266,8 @@ def component_geometry(
         if box is not None:
             # The furthest points of a long thin object follow its real diagonal axis.
             length = max(cv2.minAreaRect(contour)[1]) / scale if scale and not live else None
-            result.append(Geometry(box, collision, length, color))
+            shape = describe_shape(local, shifted, scale or 1.0) if describe else None
+            result.append(Geometry(box, collision, length, color, shape))
     result.sort(key=lambda geometry: (round(geometry.box.y, 2), geometry.box.x))
     if len(result) > 250:
         return result[:250], "El lote supera 250 regiones. Separá las piezas en lotes más chicos."
@@ -309,7 +353,9 @@ class Vision:
                 self.model = None
                 return None
 
-    def analyze(self, image: Image.Image, *, live: bool = False) -> Analyzed:
+    def analyze(
+        self, image: Image.Image, *, live: bool = False, describe: bool = False
+    ) -> Analyzed:
         frame = np.asarray(image, dtype=np.uint8)
         markers = detect_markers(frame)
         calibration = calibrate(markers)
@@ -327,7 +373,7 @@ class Vision:
             for corners in markers.values():
                 x, y = corners.mean(axis=0)
                 marker_centers.append((float(x), float(y)))
-        boxes = self._model_boxes(rgb)
+        boxes = None if describe else self._model_boxes(rgb)
         if boxes and not calibration:
             height, width = rgb.shape[:2]
             boxes = [
@@ -344,7 +390,15 @@ class Vision:
             ]
         # The calibrated, high-resolution path always collects color and contour geometry.
         contours, warning = (
-            component_geometry(rgb, mint, scale, live=live, mat=mat, marker_centers=marker_centers)
+            component_geometry(
+                rgb,
+                mint,
+                scale,
+                live=live,
+                mat=mat,
+                marker_centers=marker_centers,
+                describe=describe,
+            )
             if not boxes or not live
             else ([], None)
         )
@@ -405,9 +459,7 @@ class Vision:
                     float(bottom) / image.height,
                 )
                 if projected_box:
-                    projected.append(
-                        Geometry(projected_box, region.collision, region.length_mm, region.lab)
-                    )
+                    projected.append(replace(region, box=projected_box))
             contours = projected
         return Analyzed(
             image if live or calibration is None else Image.fromarray(rgb),

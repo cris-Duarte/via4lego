@@ -273,3 +273,41 @@ th { background: #f6f8f4; color: #50655b; font-weight: 720; white-space: nowrap;
   .panel-heading { padding: 11px 12px; }
   .inventory-table > .panel-heading { flex-wrap: wrap; }
 }
+
+.counting-workspace { grid-template-columns: minmax(0, 1fr); }
+.live-count-layout {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 26%); gap: 19px; align-items: start;
+}
+.count-video .camera-stage { display: grid; }
+.count-video .camera-media, .count-video .camera-empty { width: 100%; }
+.live-counter { display: grid; justify-items: center; gap: 10px; padding: clamp(18px, 3vw, 38px) 12px; text-align: center; }
+.live-counter h2 { font-size: clamp(14px, 1.4vw, 20px); font-weight: 700; }
+.live-counter-number {
+  color: var(--deep); font-size: clamp(64px, 10vw, 152px); font-variant-numeric: tabular-nums;
+  font-weight: 760; letter-spacing: -.06em; line-height: 1; margin: 1px 0 5px;
+}
+.live-counter p { font-size: 13px; }
+.live-counter .count-hint { color: var(--muted); display: flex; align-items: center; justify-content: center; gap: 6px; }
+.count-differences { color: #9b3e32; font-weight: 700; }
+.count-warning { color: #775017; }
+.count-target, .count-mark { position: absolute; border: 2px solid; border-radius: 5px; }
+.count-target {
+  display: grid; place-items: center; pointer-events: auto; background: #15493955;
+  border-color: #a2f6d0; color: #fff; box-shadow: 0 0 0 1px #13342d;
+}
+.count-target::after { content: ''; position: absolute; inset: -4px; }
+.count-target:hover, .count-target:focus-visible { background: #24765ebb; }
+.count-mark { border-color: #ff8d78; background: #a92d2425; box-shadow: 0 0 0 1px #601d16; }
+.count-mark span {
+  position: absolute; inset: auto auto 100% -2px; white-space: nowrap; color: #fff;
+  background: #8c3125; font-size: 11px; font-weight: 700; padding: 2px 5px; border-radius: 4px 4px 4px 0;
+}
+.count-mark.uncertain { border-color: #f8c56d; background: #e7a64028; box-shadow: 0 0 0 1px #6a4512; }
+.count-mark.label-left span { left: auto; right: -2px; }
+.count-mark.label-below span { top: 100%; bottom: auto; }
+.count-mark.uncertain span { background: #735016; }
+
+@media (max-width: 740px) {
+  .live-count-layout { grid-template-columns: minmax(0, 1fr); gap: 13px; }
+  .live-counter { grid-row: 1; padding: 14px; gap: 6px; }
+}

@@ -2,7 +2,7 @@ import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID, uuid4
@@ -22,6 +22,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
@@ -46,6 +47,7 @@ from .inventory import (
     require_kit,
     unmapped,
 )
+from .live_count import LiveCounter, ReferenceSelection
 from .reports import catalog_pdf, markers_pdf, missing_csv, missing_xml
 from .schemas import Capture, Confirmation, Detection, KitInput, Part, Review, ReviewRow
 from .vision import (
@@ -489,6 +491,45 @@ def create_app(
                 )
         except WebSocketDisconnect:
             return
+
+    @application.websocket("/ws/live-count")
+    async def live_count(socket: WebSocket) -> None:
+        origin = socket.headers.get("origin")
+        if origin and origin not in ORIGINS:
+            await socket.close(code=1008)
+            return
+        await socket.accept()
+        vision: Vision = socket.app.state.vision
+        counter = LiveCounter()
+
+        def analyze(data: bytes) -> Analyzed:
+            return vision.analyze(decode_photo(data, 960), live=True, describe=True)
+
+        with suppress(WebSocketDisconnect):
+            while True:
+                message = await socket.receive()
+                if message["type"] == "websocket.disconnect":
+                    return
+                if (command_text := message.get("text")) is not None:
+                    try:
+                        error = counter.select(ReferenceSelection.model_validate_json(command_text))
+                    except ValidationError:
+                        error = "No se pudo seleccionar la referencia."
+                    await socket.send_json({"type": "reference", "error": error})
+                    continue
+                frame = message.get("bytes") or b""
+                if len(frame) > 1_000_000:
+                    counter.interrupt()
+                    await socket.send_json({"error": "El fotograma excede 1 MB"})
+                    continue
+                try:
+                    async with socket.app.state.inference:
+                        analyzed = await run_in_threadpool(analyze, frame)
+                except InvalidPhotoError as exc:
+                    counter.interrupt()
+                    await socket.send_json({"error": str(exc)})
+                    continue
+                await socket.send_json(counter.update(analyzed))
 
     return application
 

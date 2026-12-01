@@ -62,6 +62,19 @@ Brickognize para sugerir identificaciones. Usá `false` para trabajar con
 detección OpenCV y revisión manual. Las plantillas y miniaturas ya descargadas
 se pueden reutilizar localmente.
 
+## Conteo en vivo
+
+Abrí **Conteo en vivo**, activá la cámara y tocá una pieza en el video. El
+número grande se actualiza a medida que agregás o retirás piezas que coinciden
+con esa referencia. Las diferencias de forma, tamaño o color se señalan sobre
+el video. Separá las piezas marcadas para revisar e iluminá el tapete de manera
+uniforme.
+
+Colocá las piezas con la misma cara hacia arriba. Podés girarlas sobre el
+tapete y retirar la pieza que elegiste como referencia. Si movés la cámara o
+cambiás el encuadre, usá **Cambiar referencia**. Los marcadores ArUco ayudan a
+compensar la perspectiva. El conteo es temporal y funciona localmente.
+
 ## YOLO26 y MPS
 
 La instalación base usa OpenCV y ArUco. Para activar el detector opcional,
