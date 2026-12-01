@@ -15,22 +15,17 @@ export type Part = {
 
 export type Color = { id: number; name: string; rgb: string; bl_id?: number | null };
 export type PreviewBox = { box: Box; collision: boolean };
-export type LiveMatch = 'unclassified' | 'match' | 'piece' | 'color' | 'both' | 'uncertain';
+export type CountMatch = 'unclassified' | 'match' | 'piece' | 'color' | 'both' | 'uncertain';
 export type CountSurface = 'wood' | 'mint';
-export type LiveCountFrame = {
-  type: 'frame';
-  surface: CountSurface;
+export type PhotoCountResult = {
   calibrated: boolean;
-  background: 'needs_registration' | 'registering' | 'ready' | null;
-  status: 'paused' | 'stabilizing' | 'tie' | 'review' | 'counting';
+  status: 'blocked' | 'tie' | 'review' | 'counted';
   count: number | null;
   representative: number | null;
   thumbnail: string | null;
   warning: string | null;
-  detections: { box: Box; status: LiveMatch }[];
+  detections: { box: Box; status: CountMatch }[];
 };
-export type BackgroundCommand = { type: 'register_background' };
-export type BackgroundReply = { type: 'background'; error: string | null };
 
 export type Detection = PreviewBox & {
   id: string;

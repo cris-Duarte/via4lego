@@ -1,28 +1,15 @@
 from base64 import b64encode
-from dataclasses import dataclass
 from math import dist
 from typing import Literal
 
 import numpy as np
 from PIL import Image
-from pydantic import BaseModel
 
 from .vision import Geometry, PieceShape, Vision, crop, jpeg
 from .wood import WoodBackground
 
 type Surface = Literal["wood", "mint"]
 type Match = Literal["unclassified", "match", "piece", "color", "both", "uncertain"]
-
-
-class RegisterBackground(BaseModel):
-    type: Literal["register_background"]
-
-
-@dataclass(frozen=True)
-class Winner:
-    region: Geometry
-    count: int
-    basis: tuple[bool, tuple[int, int] | None]
 
 
 def shape_overlap(a: PieceShape, b: PieceShape, *, stop_at: float = 1.0) -> float:
@@ -122,97 +109,52 @@ def group_pieces(regions: list[Geometry], statuses: list[Match]) -> list[list[in
     return sorted(confirmed, key=len, reverse=True)
 
 
-class LiveCounter:
-    def __init__(self, surface: Surface = "wood") -> None:
-        self.surface = surface
-        self.wood = WoodBackground() if surface == "wood" else None
-        self.previous: Winner | None = None
-        self.previous_empty = False
-
-    def interrupt(self) -> None:
-        self.previous = None
-        self.previous_empty = False
-
-    def register_background(self) -> str | None:
-        if self.wood is None:
-            return "El registro de mesa vacía está disponible en Mesa de madera."
-        self.wood.begin()
-        self.interrupt()
-        return None
-
-    def update(self, image: Image.Image, vision: Vision) -> dict[str, object]:
-        wood = self.wood
-        registering = wood is not None and wood.state == "registering"
-        analyzed = wood.analyze(image) if wood else vision.analyze(image, live=True, describe=True)
-        background = wood.state if wood else None
-        response: dict[str, object] = {
-            "type": "frame",
-            "surface": self.surface,
-            "calibrated": analyzed.calibrated,
-            "background": background,
-            "status": "paused",
-            "count": None,
-            "representative": None,
-            "thumbnail": None,
-            "warning": analyzed.warning,
-            "detections": [],
-        }
-        if analyzed.warning or registering or (wood and background != "ready"):
-            self.interrupt()
-            return response
-
-        regions = analyzed.detections
-        statuses: list[Match] = ["unclassified" if usable(row) else "uncertain" for row in regions]
-        groups = group_pieces(regions, statuses)
-        if not groups:
-            self.previous = None
-            if not regions:
-                if self.previous_empty:
-                    response.update(status="counting", count=0)
-                else:
-                    response["status"] = "stabilizing"
-                self.previous_empty = True
-            else:
-                self.previous_empty = False
-                response["status"] = "review"
-        else:
-            self.previous_empty = False
-            group = groups[0]
-            if len(groups) > 1 and len(groups[1]) == len(group):
-                self.previous = None
-                response["status"] = "tie"
-            else:
-                representative = group[0]
-                region = regions[representative]
-                winner = Winner(
-                    region,
-                    len(group),
-                    (analyzed.calibrated, None if analyzed.calibrated else image.size),
-                )
-                previous, self.previous = self.previous, winner
-                if (
-                    previous is not None
-                    and previous.count == winner.count
-                    and previous.basis == winner.basis
-                    and matches(previous.region, winner.region)
-                ):
-                    thumbnail = jpeg(crop(image, region.box, max_side=144), quality=78)
-                    for index, status in enumerate(statuses):
-                        if status != "uncertain":
-                            statuses[index] = (
-                                "match" if index in group else compare(regions[index], region)
-                            )
-                    response.update(
-                        status="counting",
-                        count=winner.count,
-                        representative=representative,
-                        thumbnail="data:image/jpeg;base64," + b64encode(thumbnail).decode(),
-                    )
-                else:
-                    response["status"] = "stabilizing"
-
-        response["detections"] = [
-            {"box": row.box.model_dump(), "status": status}
-            for row, status in zip(regions, statuses, strict=True)
-        ]
+def count_photo(
+    image: Image.Image, vision: Vision, background: WoodBackground | None
+) -> dict[str, object]:
+    analyzed = (
+        background.analyze(image)
+        if background is not None
+        else vision.analyze(image, live=True, describe=True)
+    )
+    response: dict[str, object] = {
+        "calibrated": analyzed.calibrated,
+        "status": "blocked",
+        "count": None,
+        "representative": None,
+        "thumbnail": None,
+        "warning": analyzed.warning,
+        "detections": [],
+    }
+    if analyzed.warning:
         return response
+
+    regions = analyzed.detections
+    statuses: list[Match] = ["unclassified" if usable(row) else "uncertain" for row in regions]
+    groups = group_pieces(regions, statuses)
+    if not regions:
+        response.update(status="counted", count=0)
+    elif not groups:
+        response["status"] = "review"
+    elif len(groups) > 1 and len(groups[1]) == len(groups[0]):
+        response["status"] = "tie"
+    else:
+        group = groups[0]
+        representative = group[0]
+        region = regions[representative]
+        thumbnail = jpeg(crop(image, region.box, max_side=144), quality=78)
+        for index, status in enumerate(statuses):
+            if status != "uncertain":
+                statuses[index] = "match" if index in group else compare(regions[index], region)
+        response.update(
+            status="counted",
+            count=len(group),
+            representative=representative,
+            thumbnail="data:image/jpeg;base64," + b64encode(thumbnail).decode(),
+        )
+
+    response["detections"] = [
+        {"box": row.box.model_dump(), "status": status}
+        for row, status in zip(regions, statuses, strict=True)
+    ]
+    return response

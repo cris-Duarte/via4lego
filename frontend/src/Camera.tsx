@@ -2,7 +2,8 @@ import { Camera, CircleHelp, ScanLine, Upload, VideoOff } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { Box, PreviewBox } from './api';
-import { frameBlob, useCameraStream } from './useCameraStream';
+import { frameBlob } from './useCamera';
+import { useCameraStream } from './useCameraStream';
 
 type Preview = { calibrated: boolean; engine: string; detections: PreviewBox[] };
 

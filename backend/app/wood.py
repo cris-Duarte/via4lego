@@ -1,5 +1,4 @@
-from time import monotonic
-from typing import Literal
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
@@ -7,6 +6,8 @@ from PIL import Image
 
 from .vision import (
     Analyzed,
+    Calibration,
+    InvalidPhotoError,
     Pixels,
     calibrate,
     detect_markers,
@@ -14,11 +15,6 @@ from .vision import (
     project_detections,
 )
 
-type BackgroundState = Literal["needs_registration", "registering", "ready"]
-
-WOOD_PIXELS_PER_MM = 2.0
-REGISTRATION_FRAMES = 6
-REGISTRATION_TIMEOUT = 4.0
 LUMA_SCALE = 100 / 255
 
 
@@ -27,72 +23,37 @@ def smooth_lab(rgb: Pixels) -> Pixels:
     return np.asarray(cv2.GaussianBlur(lab, (3, 3), 0), dtype=np.uint8)
 
 
+def rectify_wood(
+    image: Image.Image, *, resolution: float | None = None
+) -> tuple[Pixels, Calibration]:
+    frame = np.asarray(image, dtype=np.uint8)
+    markers = detect_markers(frame)
+    calibration = calibrate(markers, resolution=resolution)
+    if not calibration:
+        raise InvalidPhotoError(
+            "Alineá los cuatro ArUco según la plantilla."
+            if len(markers) == 4
+            else "Mostrá los cuatro marcadores ArUco completos."
+        )
+    area = cv2.warpPerspective(
+        frame, calibration.transform, (calibration.width, calibration.height)
+    )
+    return np.asarray(area, dtype=np.uint8), calibration
+
+
+@dataclass(frozen=True)
 class WoodBackground:
-    def __init__(self) -> None:
-        self.background: Pixels | None = None
-        self.samples: list[Pixels] = []
-        self.started: float | None = None
+    lab: Pixels
+    pixels_per_mm: float
 
-    @property
-    def state(self) -> BackgroundState:
-        if self.started is not None:
-            return "registering"
-        return "ready" if self.background is not None else "needs_registration"
-
-    def begin(self) -> None:
-        self.samples.clear()
-        self.started = monotonic()
-
-    def _completion_warning(self) -> str | None:
-        if self.started is None or monotonic() - self.started <= REGISTRATION_TIMEOUT:
-            return None
-        self.started = None
-        self.samples.clear()
-        return "La mesa cambió durante el registro. Despejala y volvé a registrar."
-
-    def _record(self, lab: Pixels) -> None:
-        if self.samples:
-            diff = cv2.absdiff(lab[::4, ::4], self.samples[-1][::4, ::4])
-            if float(np.mean(np.max(diff, axis=2) > 13)) > 0.02:
-                self.samples.clear()
-        self.samples.append(lab)
-        if len(self.samples) == REGISTRATION_FRAMES:
-            self.background = np.asarray(np.median(self.samples, axis=0), dtype=np.uint8)
-            self.samples.clear()
-            self.started = None
+    @classmethod
+    def from_photo(cls, image: Image.Image) -> "WoodBackground":
+        area, calibration = rectify_wood(image)
+        return cls(smooth_lab(area), calibration.pixels_per_mm)
 
     def analyze(self, image: Image.Image) -> Analyzed:
-        frame = np.asarray(image, dtype=np.uint8)
-        markers = detect_markers(frame)
-        calibration = calibrate(markers, resolution=WOOD_PIXELS_PER_MM)
-        expired = self._completion_warning()
-        if not calibration:
-            self.samples.clear()
-            text = expired or (
-                "Alineá los cuatro ArUco según la plantilla."
-                if len(markers) == 4
-                else "Mostrá los cuatro marcadores ArUco completos."
-            )
-            return Analyzed(image, [], False, "opencv", text)
-        if expired:
-            return Analyzed(image, [], True, "opencv", expired)
-        if self.background is None and self.started is None:
-            return Analyzed(image, [], True, "opencv", None)
-        area = np.asarray(
-            cv2.warpPerspective(
-                frame,
-                calibration.transform,
-                (calibration.width, calibration.height),
-            ),
-            dtype=np.uint8,
-        )
-        lab = smooth_lab(area)
-        if self.started is not None:
-            self._record(lab)
-            return Analyzed(image, [], True, "opencv", None)
-
-        assert self.background is not None
-        delta = lab.astype(np.float32) - self.background
+        area, calibration = rectify_wood(image, resolution=self.pixels_per_mm)
+        delta = smooth_lab(area).astype(np.float32) - self.lab
         # The median removes a uniform exposure shift while leaving the piece pixels intact.
         offset = np.median(delta[::4, ::4], axis=(0, 1))
         delta -= offset

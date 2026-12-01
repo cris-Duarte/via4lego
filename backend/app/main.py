@@ -2,7 +2,7 @@ import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID, uuid4
@@ -23,7 +23,6 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, col, select
@@ -48,7 +47,7 @@ from .inventory import (
     require_kit,
     unmapped,
 )
-from .live_count import LiveCounter, RegisterBackground, Surface
+from .live_count import Surface, count_photo
 from .reports import catalog_pdf, markers_pdf, missing_csv, missing_xml
 from .schemas import Capture, Confirmation, Detection, KitInput, Part, Review, ReviewRow
 from .vision import (
@@ -61,6 +60,7 @@ from .vision import (
     jpeg,
     photo_path,
 )
+from .wood import WoodBackground
 
 log = logging.getLogger(__name__)
 ORIGINS = {
@@ -502,45 +502,55 @@ def create_app(
         except WebSocketDisconnect:
             return
 
-    @application.websocket("/ws/live-count")
-    async def live_count(socket: WebSocket, surface: Surface = "wood") -> None:
-        origin = socket.headers.get("origin")
-        if not allowed_origin(origin):
-            await socket.close(code=1008)
-            return
-        await socket.accept()
-        vision: Vision = socket.app.state.vision
-        counter = LiveCounter(surface)
+    @application.post("/api/photo-count/background")
+    async def register_count_background(
+        request: Request, photo: Annotated[UploadFile, File()]
+    ) -> dict[str, bool]:
+        raw = await photo.read(MAX_UPLOAD + 1)
+        await photo.close()
 
-        def analyze(data: bytes) -> dict[str, object]:
-            return counter.update(decode_photo(data, 960), vision)
+        def validate() -> None:
+            WoodBackground.from_photo(decode_photo(raw))
 
-        with suppress(WebSocketDisconnect):
-            while True:
-                message = await socket.receive()
-                if message["type"] == "websocket.disconnect":
-                    return
-                if (command_text := message.get("text")) is not None:
-                    try:
-                        RegisterBackground.model_validate_json(command_text)
-                        error = counter.register_background()
-                    except ValidationError:
-                        error = "No se pudo registrar la superficie."
-                    await socket.send_json({"type": "background", "error": error})
-                    continue
-                frame = message.get("bytes") or b""
-                if len(frame) > 1_000_000:
-                    counter.interrupt()
-                    await socket.send_json({"error": "El fotograma excede 1 MB"})
-                    continue
-                try:
-                    async with socket.app.state.inference:
-                        response = await run_in_threadpool(analyze, frame)
-                except InvalidPhotoError as exc:
-                    counter.interrupt()
-                    await socket.send_json({"error": str(exc)})
-                    continue
-                await socket.send_json(response)
+        try:
+            async with request.app.state.inference:
+                await run_in_threadpool(validate)
+        except InvalidPhotoError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"calibrated": True}
+
+    @application.post("/api/photo-count")
+    async def analyze_count_photo(
+        request: Request,
+        photo: Annotated[UploadFile, File()],
+        background: Annotated[UploadFile | None, File()] = None,
+        surface: Surface = "wood",
+    ) -> dict[str, object]:
+        if surface == "wood" and background is None:
+            raise HTTPException(422, "Registrá la mesa vacía antes de contar.")
+
+        raw = await photo.read(MAX_UPLOAD + 1)
+        await photo.close()
+        reference = None
+        if background is not None:
+            if surface == "wood":
+                reference = await background.read(MAX_UPLOAD + 1)
+            await background.close()
+        vision: Vision = request.app.state.vision
+
+        def analyze() -> dict[str, object]:
+            backdrop = (
+                WoodBackground.from_photo(decode_photo(reference))
+                if reference is not None
+                else None
+            )
+            return count_photo(decode_photo(raw), vision, backdrop)
+
+        try:
+            async with request.app.state.inference:
+                return await run_in_threadpool(analyze)
+        except InvalidPhotoError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     if lan:
         application.mount("/", StaticFiles(directory=lan.frontend_dir, html=True), name="frontend")

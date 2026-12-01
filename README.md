@@ -62,18 +62,21 @@ Brickognize para sugerir identificaciones. Usá `false` para trabajar con
 detección OpenCV y revisión manual. Las plantillas y miniaturas ya descargadas
 se pueden reutilizar localmente.
 
-## Conteo en vivo
+## Conteo por foto
 
-Abrí **Conteo en vivo** y activá la cámara. Para **Mesa de madera**, colocá
+Abrí **Conteo por foto** y activá la cámara. Para **Mesa de madera**, colocá
 los cuatro marcadores ArUco alrededor de la zona, despejá la mesa y pulsá
-**Registrar mesa vacía**. Usá luz uniforme y **Volver a registrar** si movés
-los marcadores o cambia la iluminación. También podés elegir **Tapete menta**.
+**Registrar mesa vacía** para tomar la foto de referencia. Usá luz uniforme y
+**Volver a registrar la mesa** si movés los marcadores o cambia la iluminación.
+También podés elegir **Tapete menta**.
 
-Colocá las piezas separadas y con la misma cara hacia arriba. El número y el
-recorte corresponden al grupo más numeroso de la misma forma, tamaño y color.
-La app marca las diferencias sobre el video, avisa si hay un empate y se
-pausa si pierde los marcadores en modo madera. El conteo es temporal y funciona
-localmente.
+Colocá las piezas separadas y con la misma cara hacia arriba. Enfocalas y pulsá
+**Tomar foto y contar**. El número y el recorte corresponden al grupo más
+numeroso de la misma forma, tamaño y color. Las diferencias se marcan sobre
+la foto capturada. La app avisa si hay un empate o faltan los marcadores en modo
+madera. Para otro grupo, pulsá **Volver a la cámara** y tomá una nueva foto.
+El conteo es temporal y se puede usar desde el Mac o por Wi-Fi con la webcam
+del dispositivo cliente.
 
 ## Acceso por Wi-Fi
 

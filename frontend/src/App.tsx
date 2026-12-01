@@ -8,7 +8,7 @@ import type { FormEvent } from 'react';
 import { api, errorText, json, thumb } from './api';
 import type { Batch, Count, Inventory, Kit } from './api';
 import { CameraPanel } from './Camera';
-import { LiveCountPanel } from './LiveCount';
+import { PhotoCountPanel } from './LiveCount';
 import { ReviewPanel } from './Review';
 import { useWorkspace } from './workspace';
 
@@ -82,7 +82,7 @@ export function App() {
         <a className="sidebar-link" href="/api/markers.pdf"><FileDown size={17} /> Marcadores ArUco <ArrowDownToLine size={14} /></a>
       </aside>}
       <main>
-        {counting ? <div className="main-header"><h1>Conteo en vivo</h1></div> : <div className="main-header">
+        {counting ? <div className="main-header"><h1>Conteo por foto</h1></div> : <div className="main-header">
           <div className="breadcrumb"><Archive size={15} /> Cajas <ChevronRight size={13} /> {kit?.name ?? 'Inventario visual'}</div>
           <h1>{kit?.name ?? 'Inventario visual'}</h1>
           <p>{kit ? kit.set_code ? 'Set ' + kit.set_code + ' · ' + (kit.set_name ?? 'Inventario oficial') : 'Caja libre · Inventario por pieza y color' : 'Escaneá y verificá las piezas de tus kits de robótica LEGO.'}</p>
@@ -90,11 +90,11 @@ export function App() {
         <nav className="tabs" aria-label="Secciones de via4lego">
           <button aria-current={view === 'scan' ? 'page' : undefined} onClick={() => { show('scan'); setSuccess(''); }}><ScanLine size={17} /> Escaneo</button>
           <button disabled={!current} aria-current={view === 'inventory' ? 'page' : undefined} onClick={() => show('inventory')}><ClipboardList size={17} /> Inventario</button>
-          <button aria-current={counting ? 'page' : undefined} onClick={() => show('live-count')}><Hash size={17} /> Conteo en vivo</button>
+          <button aria-current={counting ? 'page' : undefined} onClick={() => show('live-count')}><Hash size={17} /> Conteo por foto</button>
         </nav>
         {!counting && error && <p className="error-strip global-alert" role="alert">{errorText(error)}</p>}
         {!counting && success && <p className="success-strip global-alert" role="status"><CheckCircle2 size={18} /> {success}</p>}
-        {counting ? <LiveCountPanel /> : view === 'inventory' && current ? (
+        {counting ? <PhotoCountPanel /> : view === 'inventory' && current ? (
           inventory.data ? <InventoryPanel key={current} inventory={inventory.data} onScan={() => { show('scan'); openBatch(null); setSuccess(''); }} />
             : <div className="panel card-empty"><p>Cargando inventario…</p></div>
         ) : batchId && batch.data && current === batch.data.kit_id ? (

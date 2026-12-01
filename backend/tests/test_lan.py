@@ -36,14 +36,14 @@ def test_lan_serves_app_and_preserves_host_and_origin_checks(tmp_path: Path):
         )
 
         with client.websocket_connect(
-            "wss://mac.local:8443/ws/live-count", headers={"origin": HOST}
+            "wss://mac.local:8443/ws/stream", headers={"origin": HOST}
         ) as socket:
             socket.send_bytes(b"")
             assert "error" in socket.receive_json()
         with (
             pytest.raises((WebSocketDisconnect, WebSocketDenialResponse)),
             client.websocket_connect(
-                "wss://mac.local:8443/ws/live-count", headers={"origin": "https://external.example"}
+                "wss://mac.local:8443/ws/stream", headers={"origin": "https://external.example"}
             ),
         ):
             pass

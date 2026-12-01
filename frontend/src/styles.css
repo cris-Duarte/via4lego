@@ -280,6 +280,7 @@ th { background: #f6f8f4; color: #50655b; font-weight: 720; white-space: nowrap;
 }
 .count-video .camera-stage { display: grid; }
 .count-video .camera-media, .count-video .camera-empty { width: 100%; }
+.count-photo { position: absolute; inset: 0; width: 100%; height: 100%; }
 .live-counter { display: grid; justify-items: center; gap: 10px; padding: clamp(18px, 3vw, 38px) 12px; text-align: center; }
 .live-counter h2 { font-size: clamp(14px, 1.4vw, 20px); font-weight: 700; }
 .live-counter-number {
