@@ -99,7 +99,7 @@ export function App() {
             onConfirmed={(amount) => {
               openBatch(null);
               show('inventory');
-              setSuccess(amount + (amount === 1 ? ' pieza sumada al inventario.' : ' piezas sumadas al inventario.'));
+              setSuccess(amount ? amount + (amount === 1 ? ' pieza sumada al inventario.' : ' piezas sumadas al inventario.') : 'Lote cerrado.');
             }} />
         ) : batchId && batch.isLoading ? (
           <div className="panel card-empty"><p>Cargando lote…</p></div>
@@ -125,7 +125,7 @@ export function App() {
                 <div className="panel-heading"><div className="panel-title"><History size={19} /><h2>Lotes recientes</h2></div></div>
                 {history.length ? history.slice(0, showHistory ? undefined : 8).map((item) =>
                   <button className="recent-row" key={item.id} onClick={() => openBatch(item.id)}>
-                    <span><strong>{formatDate.format(new Date(item.created_at))}</strong><small>{item.confirmed_at ? item.accepted + ' piezas confirmadas' : 'Borrador para revisar'}</small></span>
+                    <span><strong>{formatDate.format(new Date(item.created_at))}</strong><small>{item.confirmed_at ? item.accepted + ' piezas confirmadas' : item.accepted ? item.accepted + ' en inventario · Pendiente' : 'Borrador para revisar'}</small></span>
                     <ChevronRight size={15} />
                   </button>) : <p className="empty-list">Los lotes que captures en esta caja aparecerán acá.</p>}
                 {history.length > 8 && <button className="guide-link history-toggle" onClick={() => setShowHistory(!showHistory)} aria-expanded={showHistory}>

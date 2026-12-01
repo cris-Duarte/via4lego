@@ -48,20 +48,21 @@ test('caja libre, borrador persistente, revisión y evidencia en PDF', async ({ 
   await page.goto('/');
   await createKit(page, 'Repuestos del aula');
   await loadPhoto(page);
+  await page.getByText('Identificar manualmente', { exact: true }).click();
   await page.getByLabel('Código de pieza').fill('32073');
   await page.getByLabel('Nombre de pieza').fill('Eje 5L');
   await page.getByLabel('Color de pieza').selectOption('0');
   await page.getByRole('button', { name: 'Aplicar identificación' }).click();
-  await page.getByRole('button', { name: 'Recorte 2', exact: true }).click();
-  await page.getByRole('button', { name: 'Descartar recorte' }).click();
-  await page.getByRole('button', { name: 'Guardar borrador' }).click();
-  await expect(page.getByRole('button', { name: 'Borrador guardado' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Sumar 1 pieza lista' }).click();
+  await expect(page.getByRole('status').filter({ hasText: '1 pieza sumada' })).toBeVisible();
 
   await page.reload();
-  await page.getByRole('button', { name: /Borrador para revisar/ }).click();
-  await expect(page.getByText('1 listas · 0 pendientes')).toBeVisible();
-  await page.getByRole('button', { name: 'Confirmar lote' }).click();
-  await expect(page.getByRole('status').filter({ hasText: '1 pieza sumada al inventario' })).toBeVisible();
+  await page.getByRole('button', { name: /1 en inventario · Pendiente/ }).click();
+  await expect(page.getByText('0 listas · 1 pendientes', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Recorte 2', exact: true }).click();
+  await page.getByRole('button', { name: 'Descartar recorte' }).click();
+  await page.getByRole('button', { name: 'Cerrar lote' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Lote cerrado.' })).toBeVisible();
   const item = page.getByRole('row').filter({ hasText: 'Eje 5L' });
   await expect(item.getByText('Black')).toBeVisible();
   await expect(item.getByRole('link', { name: '1 foto' })).toBeVisible();
@@ -83,8 +84,8 @@ test('set oficial muestra los faltantes y exporta CSV y BrickLink XML', async ({
   expect(xml).toContain('<MINQTY>2</MINQTY>');
 });
 
-test('cámara del navegador activa la superposición y permite capturar', async ({ browser }) => {
-  const context = await browser.newContext({ baseURL: 'http://127.0.0.1:5173', permissions: ['camera'] });
+test('cámara del navegador activa la superposición y permite capturar', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, permissions: ['camera'] });
   const page = await context.newPage();
   try {
     await page.goto('/');

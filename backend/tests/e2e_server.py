@@ -47,6 +47,6 @@ if __name__ == "__main__":
         uvicorn.run(
             create_app(settings, httpx.MockTransport(fixture_catalog)),
             host="127.0.0.1",
-            port=8000,
+            port=48101,
             log_level="warning",
         )

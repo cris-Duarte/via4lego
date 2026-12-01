@@ -3,14 +3,14 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PIL import Image, ImageCms
+from PIL import Image, ImageCms, ImageDraw
 
 from app.catalog import BrickHit, Color, lab_for_rgb, rank
 from app.config import Settings
 from app.schemas import Part
-from app.vision import Vision, decode_photo, jpeg
+from app.vision import Vision, decode_photo, jpeg, marker_png
 
-from .fixtures import calibrated_photo, simple_photo
+from .fixtures import BLACK, MINT, WHITE, calibrated_photo, simple_photo
 
 
 def test_display_p3_is_converted_and_embeds_srgb():
@@ -55,6 +55,23 @@ def test_uncalibrated_photo_does_not_claim_length(tmp_path):
     assert len(result.detections) == 2
     assert not result.calibrated
     assert all(region.length_mm is None for region in result.detections)
+
+
+def test_uncalibrated_photo_ignores_markers_and_background(tmp_path):
+    photo = Image.new("RGB", (640, 400), (67, 44, 29))
+    draw = ImageDraw.Draw(photo)
+    draw.rectangle((0, 60, 639, 345), fill=MINT)
+    draw.rectangle((235, 170, 340, 198), fill=BLACK)
+    for marker_id, (x, y) in enumerate(((470, 90), (70, 100), (72, 260), (470, 246))):
+        draw.rectangle((x - 7, y - 7, x + 55, y + 65), fill=WHITE)
+        marker = Image.open(io.BytesIO(marker_png(marker_id))).resize((48, 48))
+        photo.paste(marker.rotate(180) if marker_id == 0 else marker, (x, y))
+    vision = Vision(Settings(storage_dir=tmp_path))
+    for live in (False, True):
+        result = vision.analyze(photo, live=live)
+        assert not result.calibrated
+        assert len(result.detections) == 1
+        assert result.detections[0].box.x == pytest.approx(235 / 640, abs=0.01)
 
 
 def test_ranking_distinguishes_axles_with_similar_provider_scores():

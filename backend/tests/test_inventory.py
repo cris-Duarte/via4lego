@@ -240,6 +240,31 @@ def test_xml_combines_references_with_the_same_verified_bricklink_item():
     assert xml.findtext("ITEM/MINQTY") == "3"
 
 
+def test_partial_confirmation_keeps_pending_rows_and_counts_each_crop_once(tmp_path):
+    with open_client(tmp_path) as client:
+        kit = post_kit(client)
+        batch = post_photo(client, kit)
+        review = batch["review"]
+        first, second = review["rows"]
+        first["part"] = row_identity()
+        path = f"/api/batches/{batch['id']}"
+        confirm = path + "/confirm?partial=true"
+        result = client.post(confirm, json=review).json()
+        assert result["added"] == result["accepted"] == 1
+        assert result["confirmed_at"] is None
+        assert client.post(confirm, json=review).json()["added"] == 0
+        draft = client.get(path).json()
+        assert draft["confirmed_ids"] == [first["id"]]
+        assert draft["review"]["rows"][1]["part"] is None
+        first["part"] = row_identity("3706", "Technic Axle 6L")
+        saved = client.put(path, json=review).json()
+        assert saved["review"]["rows"][0]["part"]["number"] == "32073"
+        second["part"] = row_identity("3706", "Technic Axle 6L")
+        result = client.post(confirm, json=review).json()
+        assert result["added"] == 1 and result["accepted"] == 2 and result["confirmed_at"]
+        assert client.get(kit).json()["total"] == 2
+
+
 def test_stream_returns_overlay_and_rejects_invalid_photo(tmp_path):
     with (
         open_client(tmp_path) as client,

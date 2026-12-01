@@ -38,6 +38,7 @@ from .inventory import (
     add_kit,
     completeness,
     confirm_batch,
+    counted_ids,
     counts,
     edit_batch,
     expected_parts,
@@ -86,7 +87,7 @@ def kit_json(kit: Kit) -> dict[str, str | None]:
     }
 
 
-def batch_json(batch: Batch) -> dict[str, object]:
+def batch_json(batch: Batch, confirmed_ids: list[str] | None = None) -> dict[str, object]:
     capture = Capture.model_validate_json(batch.capture_json)
     review = (
         Review.model_validate_json(batch.review_json)
@@ -103,6 +104,7 @@ def batch_json(batch: Batch) -> dict[str, object]:
         "created_at": batch.created_at,
         "confirmed_at": batch.confirmed_at,
         "accepted": batch.accepted,
+        "confirmed_ids": confirmed_ids or [],
         "photo_url": f"/api/batches/{batch.id}/photo",
         "capture": capture.model_dump(mode="json"),
         "review": review.model_dump(mode="json"),
@@ -366,15 +368,23 @@ def create_app(
     @application.get("/api/batches/{batch_id}")
     def batch_detail(batch_id: UUID, request: Request) -> dict[str, object]:
         with Session(request.app.state.engine) as session:
-            return batch_json(get_batch(session, str(batch_id)))
+            session.execute(text("BEGIN"))
+            return batch_json(
+                get_batch(session, str(batch_id)), counted_ids(session, str(batch_id))
+            )
 
     @application.put("/api/batches/{batch_id}")
     def save_review(batch_id: UUID, request: Request, review: Review) -> dict[str, object]:
-        return batch_json(edit_batch(request.app.state.engine, str(batch_id), review))
+        batch, ids = edit_batch(request.app.state.engine, str(batch_id), review)
+        return batch_json(batch, ids)
 
     @application.post("/api/batches/{batch_id}/confirm")
-    def confirm(batch_id: UUID, request: Request, review: Review) -> Confirmation:
-        return confirm_batch(request.app.state.engine, storage, str(batch_id), review)
+    def confirm(
+        batch_id: UUID, request: Request, review: Review, partial: bool = False
+    ) -> Confirmation:
+        return confirm_batch(
+            request.app.state.engine, storage, str(batch_id), review, partial=partial
+        )
 
     @application.get("/api/batches/{batch_id}/photo")
     def batch_photo(batch_id: UUID, request: Request) -> FileResponse:

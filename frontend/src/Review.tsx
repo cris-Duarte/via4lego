@@ -3,7 +3,7 @@ import { ArrowLeft, Check, CircleAlert, Crosshair, PencilLine, Plus, Save, Searc
 import { useRef, useState } from 'react';
 import type { FormEvent, PointerEvent } from 'react';
 import { api, errorText, json, thumb } from './api';
-import type { Batch, Box, Color, Detection, Part, ReviewRow } from './api';
+import type { Batch, Box, Color, Confirmation, Detection, Part, ReviewRow } from './api';
 import { boxStyle } from './Camera';
 import { rectangle } from './review-math';
 
@@ -27,25 +27,42 @@ export function ReviewPanel({
   const [outline, setOutline] = useState<Box | null>(null);
   const anchor = useRef<{ x: number; y: number } | null>(null);
   const [saved, setSaved] = useState(false);
+  const [notice, setNotice] = useState('');
   const current = rows.find((row) => row.id === selected);
   const detections = new Map(batch.capture.detections.map((row) => [row.id, row]));
-  const pending = rows.filter((row) => !row.discard && !hasIdentity(row)).length;
-  const ready = rows.filter((row) => !row.discard && hasIdentity(row)).length;
+  const counted = new Set(batch.confirmed_ids);
+  const open = rows.filter((row) => !row.discard && !counted.has(row.id));
+  const pending = open.filter((row) => !hasIdentity(row)).length;
+  const ready = open.length - pending;
   const locked = batch.confirmed_at !== null;
+  const currentCounted = !!current && counted.has(current.id);
   const path = '/api/batches/' + batch.id;
   const save = useMutation({
     mutationFn: () => api<Batch>(path, json('PUT', { rows })),
     onSuccess: (updated) => {
       client.setQueryData(['batch', batch.id], updated);
+      setRows(updated.review.rows);
       setSaved(true);
     },
   });
   const confirm = useMutation({
-    mutationFn: () => api<{ accepted: number }>(path + '/confirm', json('POST', { rows })),
-    onSuccess: ({ accepted }) => {
+    mutationFn: () => api<Confirmation>(path + '/confirm?partial=true', json('POST', { rows })),
+    onSuccess: (result) => {
+      client.setQueryData<Batch>(['batch', batch.id], (previous) => previous && ({
+        ...previous, accepted: result.accepted, confirmed_ids: result.confirmed_ids,
+        confirmed_at: result.confirmed_at, review: { rows },
+      }));
       void client.invalidateQueries({ queryKey: ['kit', kitId] });
       void client.invalidateQueries({ queryKey: ['batch', batch.id] });
-      onConfirmed(accepted);
+      if (result.confirmed_at) {
+        onConfirmed(result.added);
+      } else {
+        setNotice(result.added > 0
+          ? result.added + (result.added === 1 ? ' pieza sumada.' : ' piezas sumadas.')
+          : 'Las piezas listas ya están en el inventario.');
+        setMode(null);
+        setSaved(true);
+      }
     },
   });
   const busy = save.isPending || confirm.isPending;
@@ -128,7 +145,7 @@ export function ReviewPanel({
             <button className="button secondary" onClick={onBack}><ArrowLeft size={16} /> Volver al escaneo</button>
             {!locked && <>
               <button className={'button ' + (mode === 'add' ? 'primary' : 'secondary')} disabled={busy || rows.length >= 250} onClick={() => setMode(mode === 'add' ? null : 'add')}><Plus size={16} /> Dibujar recorte</button>
-              <button className={'button ' + (mode === 'adjust' ? 'primary' : 'secondary')} disabled={busy || !current} onClick={() => setMode(mode === 'adjust' ? null : 'adjust')}><PencilLine size={16} /> Ajustar</button>
+              <button className={'button ' + (mode === 'adjust' ? 'primary' : 'secondary')} disabled={busy || !current || currentCounted} onClick={() => setMode(mode === 'adjust' ? null : 'adjust')}><PencilLine size={16} /> Ajustar</button>
             </>}
           </div>
           {mode && <p className="inline-notice" role="status">Arrastrá sobre la foto para {mode === 'adjust' ? 'reemplazar el recorte' : 'marcar una pieza'}.</p>}
@@ -144,7 +161,7 @@ export function ReviewPanel({
             {rows.map((row, index) => (
               <button key={row.id} className={'review-row' + (selected === row.id ? ' active' : '')} onClick={() => chooseRow(row.id)}>
                 <span className={'row-index ' + (row.discard ? 'muted' : hasIdentity(row) ? 'green' : 'amber')}>{String(index + 1).padStart(2, '0')}</span>
-                <span><strong>{row.part?.name ?? 'Pieza sin identificar'}</strong><small>{row.discard ? 'Descartada' : row.part?.color_name ?? (detections.get(row.id)?.collision ? 'Posible colisión' : 'Pendiente')}</small></span>
+                <span><strong>{row.part?.name ?? 'Pieza sin identificar'}</strong><small>{counted.has(row.id) ? 'En inventario · ' + row.part?.color_name : row.discard ? 'Descartada' : row.part?.color_name ?? (detections.get(row.id)?.collision ? 'Posible colisión' : 'Pendiente')}</small></span>
                 {hasIdentity(row) && !row.discard && <Check size={16} />}
               </button>
             ))}
@@ -154,7 +171,7 @@ export function ReviewPanel({
       <div className="review-aside">
         <div className="panel editor">
           {current ? <PartEditor key={current.id} row={current} detection={currentDetection}
-            index={rows.indexOf(current)} kitId={kitId} locked={locked || busy}
+            index={rows.indexOf(current)} kitId={kitId} locked={locked || busy || currentCounted}
             onChange={(part) => updateRow(current.id, { part })}
             onDiscard={() => updateRow(current.id, { discard: !current.discard })} /> : (
             <div className="card-empty"><Crosshair size={21} /><h2>Identificar una pieza</h2><p>Seleccioná un recorte de la foto para editar su código y color.</p></div>
@@ -162,9 +179,15 @@ export function ReviewPanel({
         </div>
         {!locked && <div className="panel commit-panel">
           <h2>Confirmar lote</h2>
-          <p>{ready} piezas listas para sumar al inventario{pending ? ' · ' + pending + ' pendientes' : ''}.</p>
+          <p>{ready} listas para sumar · {pending} pendientes{counted.size ? ' · ' + counted.size + ' en inventario' : ''}.</p>
+          {pending > 0 && <p>Las pendientes quedan guardadas para revisar después.</p>}
+          {notice && <p className="success-strip" role="status">{notice}</p>}
           {issue && <p className="error-strip" role="alert">{errorText(issue)}</p>}
-          <button className="button primary" disabled={busy || pending > 0 || !ready} onClick={() => confirm.mutate()}><Check size={17} /> {confirm.isPending ? 'Confirmando…' : 'Confirmar lote'}</button>
+          <button className="button primary" disabled={busy || (!ready && (pending > 0 || !rows.length))} onClick={() => confirm.mutate()}>
+            <Check size={17} /> {confirm.isPending ? 'Confirmando…'
+              : pending ? ready ? 'Sumar ' + ready + (ready === 1 ? ' pieza lista' : ' piezas listas') : 'Sumar piezas listas'
+              : ready ? 'Confirmar lote' : 'Cerrar lote'}
+          </button>
           <button className="button secondary" disabled={busy || saved} onClick={() => save.mutate()}><Save size={16} /> {saved ? 'Borrador guardado' : save.isPending ? 'Guardando…' : 'Guardar borrador'}</button>
         </div>}
       </div>
@@ -261,7 +284,23 @@ function PartEditor({ row, detection, index, kitId, locked, onChange, onDiscard 
               </button>
             ) : <p>{matches.data?.warning ?? 'Sin coincidencias. Podés ingresar la pieza manualmente.'}</p>}
         </div>}
-        <form className="manual-form" onSubmit={manual}>
+        {row.part && row.part.color_id < 0 && <label>Color de la pieza elegida
+          <select value="" onChange={(event) => {
+            const selectedColor = colors.data?.find((entry) => String(entry.id) === event.target.value);
+            if (row.part && selectedColor) {
+              choose({
+                ...row.part, color_id: selectedColor.id, color_name: selectedColor.name,
+                rgb: selectedColor.rgb, bl_color: selectedColor.bl_id,
+              });
+            }
+          }}>
+            <option value="" disabled>Elegí un color</option>
+            {colors.data?.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+          </select>
+        </label>}
+        <details className="manual-details">
+          <summary>Identificar manualmente</summary>
+          <form className="manual-form" onSubmit={manual}>
           <div className="field-pair">
             <label>Código<input aria-label="Código de pieza" value={number} maxLength={64} required pattern="[a-zA-Z0-9_.:\-]+" onChange={(event) => setNumber(event.target.value)} /></label>
             <label>Nombre<input aria-label="Nombre de pieza" value={name} maxLength={180} required onChange={(event) => setName(event.target.value)} /></label>
@@ -280,7 +319,8 @@ function PartEditor({ row, detection, index, kitId, locked, onChange, onDiscard 
             <label>Nombre del color<input value={colorName} onChange={(event) => setColorName(event.target.value)} required maxLength={180} /></label>
           </div>}
           <button className="button secondary" type="submit"><Check size={16} /> Aplicar identificación</button>
-        </form>
+          </form>
+        </details>
       </>}
       {!locked && <button className="text-button" onClick={onDiscard}><Trash2 size={15} /> {row.discard ? 'Restaurar recorte' : 'Descartar recorte'}</button>}
     </div>

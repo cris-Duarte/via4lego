@@ -47,10 +47,11 @@ y copiá ese directorio completo.
    abajo. En la app, elegí **Activar cámara**, otorgá el permiso del navegador y
    seleccioná el iPhone en el selector si hay varias cámaras. También podés
    cargar una foto JPEG, PNG o WebP. [Requisitos de Continuity Camera](https://support.apple.com/en-us/102546)
-4. Confirmá los candidatos correctos, buscá por código o nombre o ingresá la
-   identificación manualmente. Podés ajustar, añadir o descartar recortes.
-   **Guardar borrador** permite retomar el trabajo desde el historial.
-   **Confirmar lote** suma las piezas y fija sus evidencias.
+4. Revisá las sugerencias preseleccionadas y sumalas juntas con **Confirmar lote**.
+   Si hay dudas, **Sumar piezas listas** guarda las evidencias de las ya
+   identificadas y deja las demás pendientes en el historial. Para resolver una
+   pendiente, elegí un candidato o buscá por código o nombre. También podés
+   ingresar la identificación a mano, ajustar, añadir o descartar recortes.
 5. En **Inventario**, descargá el **Catálogo PDF**. En el modo guiado también
    podés exportar los faltantes como CSV de Rebrickable y XML de BrickLink.
    La pantalla lista las referencias cuya equivalencia BrickLink es ambigua o
@@ -88,8 +89,7 @@ mise run e2e
 ```
 
 Podés usar Chrome instalado con `VIA4LEGO_CHROME=1 mise run e2e`. Playwright
-arranca sus propios servidores en los puertos 8000 y 5173 y usa una base
-temporal con catálogos simulados. Detené las instancias de desarrollo antes de
-la prueba. Los lotes físicos y pesos LEGO se agregan localmente para verificar la
-precisión, memoria MPS, FPS y latencia del PDF en el M3 Pro. El [protocolo de
+arranca sus propios servidores en los puertos 48101 y 4173 y usa una base
+temporal con catálogos simulados. Los lotes físicos y pesos LEGO se agregan
+localmente para verificar la precisión, memoria MPS, FPS y latencia del PDF en el M3 Pro. El [protocolo de
 regresión](backend/tests/golden_batches/README.md) describe el formato y la medición.

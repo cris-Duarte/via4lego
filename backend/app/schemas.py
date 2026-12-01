@@ -81,6 +81,9 @@ class Review(BaseModel):
 class Confirmation(BaseModel):
     batch_id: str
     accepted: int
+    added: int = 0
+    confirmed_at: str | None = None
+    confirmed_ids: list[str] = Field(default_factory=list)
 
 
 class KitInput(BaseModel):

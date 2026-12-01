@@ -32,6 +32,7 @@ export type BatchSummary = {
 
 export type Batch = BatchSummary & {
   kit_id: string;
+  confirmed_ids: string[];
   photo_url: string;
   capture: {
     width: number;
@@ -42,6 +43,13 @@ export type Batch = BatchSummary & {
     warning: string | null;
   };
   review: { rows: ReviewRow[] };
+};
+
+export type Confirmation = {
+  accepted: number;
+  added: number;
+  confirmed_at: string | null;
+  confirmed_ids: string[];
 };
 
 export type Kit = {

@@ -5,13 +5,16 @@ export default defineConfig({
   workers: 1,
   timeout: 30_000,
   use: {
-    baseURL: 'http://127.0.0.1:5173',
+    baseURL: 'http://127.0.0.1:4173',
     channel: process.env.VIA4LEGO_CHROME === '1' ? 'chrome' : undefined,
     trace: 'retain-on-failure',
     launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] },
   },
   webServer: [
-    { cwd: '../backend', command: './.venv/bin/python -m tests.e2e_server', url: 'http://127.0.0.1:8000/api/health' },
-    { command: 'pnpm dev --port 5173 --strictPort', url: 'http://127.0.0.1:5173' },
+    { cwd: '../backend', command: './.venv/bin/python -m tests.e2e_server', url: 'http://127.0.0.1:48101/api/health' },
+    {
+      command: 'pnpm dev --port 4173 --strictPort', url: 'http://127.0.0.1:4173',
+      env: { VIA4LEGO_BACKEND: 'http://127.0.0.1:48101' },
+    },
   ],
 });

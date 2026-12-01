@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 
 type Pixels = NDArray[np.uint8]
 type Matrix = NDArray[np.float64]
+type MarkerCorners = dict[int, NDArray[np.float32]]
 
 
 class InvalidPhotoError(ValueError):
@@ -87,17 +88,22 @@ class Calibration:
     height: int
 
 
-def calibrate(frame: Pixels) -> Calibration | None:
+def detect_markers(frame: Pixels) -> MarkerCorners:
     gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
     parameters = cv2.aruco.DetectorParameters()
     parameters.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
     detector = cv2.aruco.ArucoDetector(DICTIONARY, parameters)
     corners, ids, _ = detector.detectMarkers(gray)
     if ids is None:
-        return None
-    by_id = {
-        int(marker): corner.reshape(4, 2) for marker, corner in zip(ids.flat, corners, strict=True)
+        return {}
+    return {
+        int(marker): np.asarray(corner, dtype=np.float32).reshape(4, 2)
+        for marker, corner in zip(ids.flat, corners, strict=True)
+        if int(marker) in range(4)
     }
+
+
+def calibrate(by_id: MarkerCorners) -> Calibration | None:
     if not all(marker in by_id for marker in range(4)):
         return None
     source = np.concatenate([by_id[marker] for marker in range(4)]).astype(np.float32)
@@ -166,13 +172,20 @@ def mint_mask(frame: Pixels) -> NDArray[np.uint8]:
 
 
 def component_geometry(
-    frame: Pixels, scale: float | None, *, live: bool
+    frame: Pixels,
+    mint: Pixels,
+    scale: float | None,
+    *,
+    live: bool,
+    mat: Pixels | None,
+    marker_centers: list[tuple[float, float]],
 ) -> tuple[list[Geometry], str | None]:
     height, width = frame.shape[:2]
-    mint = mint_mask(frame)
     if cv2.countNonZero(mint) < width * height * 0.12:
         return [], "No se reconoce el tapete menta. Podés dibujar los recortes a mano."
     foreground = cv2.bitwise_not(mint)
+    if mat is not None:
+        cv2.bitwise_and(foreground, mat, dst=foreground)
     foreground = cv2.morphologyEx(foreground, cv2.MORPH_OPEN, OPENING_KERNEL)
     contours, _ = cv2.findContours(foreground, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     min_area = (scale or max(1.0, width / MAT_WIDTH)) ** 2 * 7
@@ -181,6 +194,8 @@ def component_geometry(
     for contour in contours:
         area = cv2.contourArea(contour)
         if area < min_area or area > width * height * 0.4:
+            continue
+        if any(cv2.pointPolygonTest(contour, center, False) >= 0 for center in marker_centers):
             continue
         x, y, w, h = cv2.boundingRect(contour)
         boundary = x <= 1 or y <= 1 or x + w >= width - 1 or y + h >= height - 1
@@ -213,6 +228,19 @@ def component_geometry(
     if len(result) > 250:
         return result[:250], "El lote supera 250 regiones. Separá las piezas en lotes más chicos."
     return result, None
+
+
+def mat_region(mint: Pixels) -> Pixels | None:
+    contours, _ = cv2.findContours(mint, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    main = max(contours, key=cv2.contourArea, default=None)
+    if main is None:
+        return None
+    area = cv2.contourArea(main)
+    if area < max(mint.size * 0.12, cv2.countNonZero(mint) * 0.55):
+        return None
+    region = np.zeros_like(mint)
+    cv2.drawContours(region, [main], -1, (255,), cv2.FILLED)
+    return region
 
 
 def overlap(a: Box, b: Box) -> tuple[float, float]:
@@ -283,7 +311,8 @@ class Vision:
 
     def analyze(self, image: Image.Image, *, live: bool = False) -> Analyzed:
         frame = np.asarray(image, dtype=np.uint8)
-        calibration = calibrate(frame)
+        markers = detect_markers(frame)
+        calibration = calibrate(markers)
         rgb = frame
         if calibration:
             warped = cv2.warpPerspective(
@@ -291,10 +320,33 @@ class Vision:
             )
             rgb = np.asarray(warped, dtype=np.uint8)
         scale = calibration.pixels_per_mm if calibration else None
+        mint = mint_mask(rgb)
+        mat = None if calibration else mat_region(mint)
+        marker_centers = []
+        if not calibration:
+            for corners in markers.values():
+                x, y = corners.mean(axis=0)
+                marker_centers.append((float(x), float(y)))
         boxes = self._model_boxes(rgb)
+        if boxes and not calibration:
+            height, width = rgb.shape[:2]
+            boxes = [
+                box
+                for box in boxes
+                if (
+                    mat is None
+                    or mat[int((box.y + box.h / 2) * height), int((box.x + box.w / 2) * width)]
+                )
+                and not any(
+                    box.x < x / width < box.x + box.w and box.y < y / height < box.y + box.h
+                    for x, y in marker_centers
+                )
+            ]
         # The calibrated, high-resolution path always collects color and contour geometry.
         contours, warning = (
-            component_geometry(rgb, scale, live=live) if not boxes or not live else ([], None)
+            component_geometry(rgb, mint, scale, live=live, mat=mat, marker_centers=marker_centers)
+            if not boxes or not live
+            else ([], None)
         )
         if boxes:
             detected = []
