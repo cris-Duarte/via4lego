@@ -103,7 +103,7 @@ def detect_markers(frame: Pixels) -> MarkerCorners:
     }
 
 
-def calibrate(by_id: MarkerCorners) -> Calibration | None:
+def calibrate(by_id: MarkerCorners, *, resolution: float | None = None) -> Calibration | None:
     if not all(marker in by_id for marker in range(4)):
         return None
     source = np.concatenate([by_id[marker] for marker in range(4)]).astype(np.float32)
@@ -121,7 +121,9 @@ def calibrate(by_id: MarkerCorners) -> Calibration | None:
     mapped = cv2.perspectiveTransform(source[None, ...], transform)[0]
     if float(np.max(np.linalg.norm(mapped - target, axis=1))) > 2.0:
         return None
-    scale = min(5.5, max(0.75, float(np.linalg.norm(source[0] - source[5])) / MAT_WIDTH))
+    scale = resolution or min(
+        5.5, max(0.75, float(np.linalg.norm(source[0] - source[5])) / MAT_WIDTH)
+    )
     scaled_transform = np.asarray(np.diag([scale, scale, 1.0]) @ transform, dtype=np.float64)
     return Calibration(
         scaled_transform,
@@ -219,22 +221,50 @@ def component_geometry(
     height, width = frame.shape[:2]
     if cv2.countNonZero(mint) < width * height * 0.12:
         return [], "No se reconoce el tapete menta. Podés dibujar los recortes a mano."
-    foreground = cv2.bitwise_not(mint)
+    foreground = np.asarray(cv2.bitwise_not(mint), dtype=np.uint8)
     if mat is not None:
         cv2.bitwise_and(foreground, mat, dst=foreground)
-    foreground = cv2.morphologyEx(foreground, cv2.MORPH_OPEN, OPENING_KERNEL)
+    return foreground_geometry(
+        frame,
+        foreground,
+        scale,
+        live=live,
+        mask_limit=mat,
+        marker_centers=marker_centers,
+        describe=describe,
+    )
+
+
+def foreground_geometry(
+    frame: Pixels,
+    foreground: Pixels,
+    scale: float | None,
+    *,
+    live: bool,
+    describe: bool = False,
+    mask_limit: Pixels | None = None,
+    marker_centers: list[tuple[float, float]] | None = None,
+) -> tuple[list[Geometry], str | None]:
+    height, width = frame.shape[:2]
+    foreground = np.asarray(
+        cv2.morphologyEx(foreground, cv2.MORPH_OPEN, OPENING_KERNEL), dtype=np.uint8
+    )
     contours, _ = cv2.findContours(foreground, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     min_area = (scale or max(1.0, width / MAT_WIDTH)) ** 2 * 7
     lab_frame = cv2.cvtColor(frame, cv2.COLOR_RGB2LAB) if describe or not live else None
     mat_border = (
-        cv2.subtract(mat, cv2.erode(mat, OPENING_KERNEL)) if describe and mat is not None else None
+        cv2.subtract(mask_limit, cv2.erode(mask_limit, OPENING_KERNEL))
+        if describe and mask_limit is not None
+        else None
     )
     result = []
     for contour in contours:
         area = cv2.contourArea(contour)
         if area < min_area or area > width * height * 0.4:
             continue
-        if any(cv2.pointPolygonTest(contour, center, False) >= 0 for center in marker_centers):
+        if marker_centers and any(
+            cv2.pointPolygonTest(contour, center, False) >= 0 for center in marker_centers
+        ):
             continue
         x, y, w, h = cv2.boundingRect(contour)
         boundary = x <= 1 or y <= 1 or x + w >= width - 1 or y + h >= height - 1
@@ -436,31 +466,7 @@ class Vision:
                 )
             contours = detected[:250]
         if live and calibration:
-            inverse = np.linalg.inv(calibration.transform)
-            projected = []
-            for region in contours:
-                x, y, w, h = region.box.x, region.box.y, region.box.w, region.box.h
-                border = np.array(
-                    [
-                        [
-                            (a * calibration.width, b * calibration.height)
-                            for a, b in ((x, y), (x + w, y), (x + w, y + h), (x, y + h))
-                        ]
-                    ],
-                    dtype=np.float32,
-                )
-                points = cv2.perspectiveTransform(border, inverse)[0]
-                left, top = points.min(axis=0)
-                right, bottom = points.max(axis=0)
-                projected_box = bounded_box(
-                    float(left) / image.width,
-                    float(top) / image.height,
-                    float(right) / image.width,
-                    float(bottom) / image.height,
-                )
-                if projected_box:
-                    projected.append(replace(region, box=projected_box))
-            contours = projected
+            contours = project_detections(contours, calibration, image.size)
         return Analyzed(
             image if live or calibration is None else Image.fromarray(rgb),
             contours,
@@ -468,6 +474,36 @@ class Vision:
             "yolo-mps" if boxes else "opencv",
             warning,
         )
+
+
+def project_detections(
+    contours: list[Geometry], calibration: Calibration, frame_size: tuple[int, int]
+) -> list[Geometry]:
+    inverse = np.linalg.inv(calibration.transform)
+    projected = []
+    for region in contours:
+        x, y, w, h = region.box.x, region.box.y, region.box.w, region.box.h
+        border = np.array(
+            [
+                [
+                    (a * calibration.width, b * calibration.height)
+                    for a, b in ((x, y), (x + w, y), (x + w, y + h), (x, y + h))
+                ]
+            ],
+            dtype=np.float32,
+        )
+        points = cv2.perspectiveTransform(border, inverse)[0]
+        left, top = points.min(axis=0)
+        right, bottom = points.max(axis=0)
+        projected_box = bounded_box(
+            float(left) / frame_size[0],
+            float(top) / frame_size[1],
+            float(right) / frame_size[0],
+            float(bottom) / frame_size[1],
+        )
+        if projected_box:
+            projected.append(replace(region, box=projected_box))
+    return projected
 
 
 def photo_path(storage: Path, batch_id: str) -> Path:

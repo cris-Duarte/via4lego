@@ -1,6 +1,6 @@
-import { Camera, CircleHelp, Crosshair, VideoOff } from 'lucide-react';
+import { Camera, CircleHelp, VideoOff } from 'lucide-react';
 import { useState } from 'react';
-import type { LiveCountFrame, LiveMatch } from './api';
+import type { CountSurface, LiveCountFrame, LiveMatch } from './api';
 import { boxStyle } from './Camera';
 import { useCameraStream } from './useCameraStream';
 
@@ -12,34 +12,27 @@ const labels: Partial<Record<LiveMatch, string>> = {
 };
 
 export function LiveCountPanel() {
+  const [surface, setSurface] = useState<CountSurface>('wood');
   const {
     camera, running, connecting, aspect, updateAspect, preview, devices, device,
-    notice, previewError, start, stop, sendControl, referenceReply,
-  } = useCameraStream<LiveCountFrame>('/ws/live-count');
-  const [changing, setChanging] = useState(false);
-  const referenceActive = preview?.reference_active ?? false;
-  const changingReference = changing || !!referenceReply?.error;
-  const choosing = !referenceActive || changingReference || !!preview?.warning;
-  const visibleCount = changingReference ? null : preview?.count ?? null;
-  const distinct = preview?.detections.filter(({ status }) =>
-    status === 'piece' || status === 'color' || status === 'both').length ?? 0;
-  const uncertain = preview?.detections.filter(({ status }) => status === 'uncertain').length ?? 0;
+    notice, previewError, start, stop, sendControl, backgroundReply,
+  } = useCameraStream<LiveCountFrame>('/ws/live-count?surface=' + surface);
+  const frame = preview?.surface === surface ? preview : null;
+  const onWood = surface === 'wood';
   const status = previewError ? 'Reconectando al analizador'
     : !running ? 'Cámara inactiva'
-    : !preview ? 'Esperando imagen'
+    : !frame ? 'Esperando imagen'
     : 'En vivo';
-
-  function select(index: number) {
-    if (preview && sendControl({ type: 'select_reference', frame_id: preview.frame_id, index })) {
-      setChanging(false);
-    }
-  }
+  const distinct = frame?.detections.filter(({ status }) =>
+    status === 'piece' || status === 'color' || status === 'both').length ?? 0;
+  const uncertain = frame?.detections.filter(({ status }) => status === 'uncertain').length ?? 0;
+  const registering = frame?.background === 'registering';
 
   return <section className="live-count-layout" aria-label="Cámara y contador">
     <div className="panel count-video">
       <div className="panel-heading">
         <div className="panel-title"><Camera size={19} /><h2>Cámara</h2></div>
-        <span className={'status-chip' + (running && preview && !previewError ? ' good' : '')}>
+        <span className={'status-chip' + (running && frame && !previewError ? ' good' : '')}>
           <i />{status}
         </span>
       </div>
@@ -48,32 +41,28 @@ export function LiveCountPanel() {
           <div className="camera-media" style={{ aspectRatio: aspect, maxWidth: `calc(68dvh * ${aspect})` }}>
             <video ref={camera} muted playsInline onLoadedMetadata={(event) => updateAspect(event.currentTarget)} />
             <div className="camera-overlay">
-              {preview?.detections.map(({ box, status }, index) => {
-                if (choosing && status !== 'uncertain') {
-                  return <button type="button" key={index} className="count-target" style={boxStyle(box)}
-                    aria-label={`Elegir pieza ${index + 1} como referencia`} onClick={() => select(index)}>
-                    <Crosshair size={14} aria-hidden="true" />
-                  </button>;
-                }
-                const label = labels[status];
-                const atRight = box.x + box.w / 2 > 0.65;
-                const atTop = box.y < 0.06;
-                return label && (!choosing || status === 'uncertain') ? (
-                  <div key={index} className={`count-mark ${status}${atRight ? ' label-left' : ''}${atTop ? ' label-below' : ''}`} style={boxStyle(box)}>
+              {frame?.detections.map(({ box, status }, index) => {
+                const selected = index === frame.representative;
+                const label = selected ? 'Pieza del grupo contado' : labels[status];
+                const position = (box.x + box.w / 2 > 0.65 ? ' label-left' : '') +
+                  (box.y < 0.06 ? ' label-below' : '');
+                return label && (
+                  <div key={index} className={`count-mark ${selected ? 'representative' : status}${position}`}
+                    style={boxStyle(box)}>
                     <span>{label}</span>
                   </div>
-                ) : null;
+                );
               })}
             </div>
           </div>
         ) : (
           <div className="camera-empty">
             <div className="scope" aria-hidden="true"><i /><i /><i /><i /><Camera size={30} strokeWidth={1.55} /></div>
-            <strong>Enfocá el tapete desde arriba</strong>
+            <strong>Enfocá la superficie desde arriba</strong>
           </div>
         )}
       </div>
-      <div className="camera-bar">
+      <div className="camera-bar count-camera-controls">
         {running ? (
           <>
             <button className="button secondary" onClick={stop}><VideoOff size={17} /> Apagar cámara</button>
@@ -88,26 +77,42 @@ export function LiveCountPanel() {
             <Camera size={17} /> {connecting ? 'Conectando…' : 'Activar cámara'}
           </button>
         )}
+        <label>Superficie
+          <select value={surface} onChange={(event) => setSurface(event.target.value as CountSurface)}>
+            <option value="wood">Mesa de madera</option>
+            <option value="mint">Tapete menta</option>
+          </select>
+        </label>
       </div>
       {notice && <p className="inline-notice" role="status">{notice}</p>}
     </div>
     <div className="panel live-counter">
-      <h2 id="live-count-heading">Piezas que coinciden</h2>
+      <h2 id="live-count-heading">Piezas del grupo más numeroso</h2>
       <output aria-labelledby="live-count-heading" className="live-counter-number" aria-live="polite">
-        {visibleCount ?? '—'}
+        {frame?.count ?? '—'}
       </output>
+      {frame?.thumbnail && (
+        <figure className="count-sample">
+          <img src={frame.thumbnail} alt="Pieza del grupo contado" />
+          <figcaption>Pieza del grupo contado</figcaption>
+        </figure>
+      )}
       {running && (
         <>
-          {choosing && preview && <p>Elegí una pieza en el video como referencia.</p>}
-          {referenceActive && !choosing && <p>Referencia activa</p>}
-          {preview?.warning && <p className="count-warning">{preview.warning}</p>}
-          {referenceReply?.error && <p className="count-warning" role="status">{referenceReply.error}</p>}
-          {!choosing && distinct > 0 && <p className="count-differences">{distinct} {distinct === 1 ? 'distinta' : 'distintas'}</p>}
+          {frame?.status === 'tie' && <p className="count-warning" role="status">Empate entre grupos</p>}
+          {frame?.warning && <p className="count-warning" role="status">{frame.warning}</p>}
+          {backgroundReply?.error && <p className="count-warning" role="status">{backgroundReply.error}</p>}
+          {distinct > 0 && <p className="count-differences">{distinct} {distinct === 1 ? 'distinta' : 'distintas'}</p>}
           {uncertain > 0 && <p className="count-warning">{uncertain} para revisar</p>}
-          {referenceActive && !changingReference && (
-            <button className="button secondary" onClick={() => setChanging(true)}>
-              <Crosshair size={16} /> Cambiar referencia
-            </button>
+          {onWood && (
+            <>
+              {registering ? <p role="status">Registrando la mesa…</p>
+                : <p>{frame?.background === 'ready' ? 'Mesa registrada' : 'Despejá la mesa y dejá visibles los cuatro ArUco.'}</p>}
+              <button className="button secondary" disabled={!frame?.calibrated || registering}
+                onClick={() => sendControl({ type: 'register_background' })}>
+                {frame?.background === 'ready' ? 'Volver a registrar' : 'Registrar mesa vacía'}
+              </button>
+            </>
           )}
         </>
       )}

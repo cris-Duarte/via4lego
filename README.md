@@ -64,16 +64,41 @@ se pueden reutilizar localmente.
 
 ## Conteo en vivo
 
-Abrí **Conteo en vivo**, activá la cámara y tocá una pieza en el video. El
-número grande se actualiza a medida que agregás o retirás piezas que coinciden
-con esa referencia. Las diferencias de forma, tamaño o color se señalan sobre
-el video. Separá las piezas marcadas para revisar e iluminá el tapete de manera
-uniforme.
+Abrí **Conteo en vivo** y activá la cámara. Para **Mesa de madera**, colocá
+los cuatro marcadores ArUco alrededor de la zona, despejá la mesa y pulsá
+**Registrar mesa vacía**. Usá luz uniforme y **Volver a registrar** si movés
+los marcadores o cambia la iluminación. También podés elegir **Tapete menta**.
 
-Colocá las piezas con la misma cara hacia arriba. Podés girarlas sobre el
-tapete y retirar la pieza que elegiste como referencia. Si movés la cámara o
-cambiás el encuadre, usá **Cambiar referencia**. Los marcadores ArUco ayudan a
-compensar la perspectiva. El conteo es temporal y funciona localmente.
+Colocá las piezas separadas y con la misma cara hacia arriba. El número y el
+recorte corresponden al grupo más numeroso de la misma forma, tamaño y color.
+La app marca las diferencias sobre el video, avisa si hay un empate y se
+pausa si pierde los marcadores en modo madera. El conteo es temporal y funciona
+localmente.
+
+## Acceso por Wi-Fi
+
+Conectá el Mac y el dispositivo cliente a la misma Wi-Fi. El modo LAN usa el
+mismo inventario y permite acceso sin contraseña a los dispositivos de esa red.
+En la primera ejecución, `mise run lan` muestra el nombre local del Mac y su
+IPv4 privada. Usá esos dos valores para generar el certificado.
+
+```sh
+brew install mkcert
+mkcert -install
+mkdir -p storage/tls
+mkcert -cert-file storage/tls/lan-cert.pem -key-file storage/tls/lan-key.pem 'nombre-del-mac.local' '192.168.1.23'
+mise run lan
+```
+
+En el iPhone, instalá el certificado público `rootCA.pem` de la carpeta que
+indica `mkcert -CAROOT`. Activá la confianza SSL para ese certificado en
+**Configuración → General → Información → Configuración de confianza de certificados**.
+Luego abrí en Safari la dirección HTTPS que muestra la tarea y concedé el
+permiso de cámara al activarla. [Confianza de certificados en iOS](https://support.apple.com/en-us/102390)
+
+La dirección por nombre se mantiene si el router cambia la IP del Mac. En ese
+caso, reiniciá la tarea y regenerá el certificado si usás la dirección por IP.
+Los certificados y claves del ejemplo se guardan en `storage/tls/`.
 
 ## YOLO26 y MPS
 

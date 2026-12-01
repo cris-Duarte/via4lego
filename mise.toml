@@ -32,6 +32,13 @@ run = [
   "cd frontend && pnpm lint && pnpm typecheck && pnpm test:run && pnpm build",
 ]
 
+[tasks.lan]
+description = "Compila y sirve via4lego por HTTPS en la Wi-Fi local del Mac"
+run = [
+  "cd frontend && pnpm build",
+  "cd backend && uv run --frozen --no-sync python -m app.lan",
+]
+
 [tasks.e2e]
 dir = "frontend"
 run = "pnpm test:e2e"

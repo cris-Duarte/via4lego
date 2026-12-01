@@ -22,6 +22,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
@@ -31,7 +32,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import PlainTextResponse
 
 from .catalog import Catalog, CatalogError, normalize, rank
-from .config import Settings
+from .config import LanSite, Settings
 from .db import Batch, Evidence, Kit, make_engine
 from .inventory import (
     InventoryError,
@@ -47,7 +48,7 @@ from .inventory import (
     require_kit,
     unmapped,
 )
-from .live_count import LiveCounter, ReferenceSelection
+from .live_count import LiveCounter, RegisterBackground, Surface
 from .reports import catalog_pdf, markers_pdf, missing_csv, missing_xml
 from .schemas import Capture, Confirmation, Detection, KitInput, Part, Review, ReviewRow
 from .vision import (
@@ -182,7 +183,10 @@ async def recognize(catalog: Catalog, analyzed: Analyzed, expected: list[Part]) 
 
 
 def create_app(
-    settings: Settings | None = None, transport: httpx.AsyncBaseTransport | None = None
+    settings: Settings | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+    *,
+    lan: LanSite | None = None,
 ) -> FastAPI:
     configuration = settings or Settings()
 
@@ -206,15 +210,21 @@ def create_app(
             engine.dispose()
 
     application = FastAPI(title="via4lego", version="0.1.0", lifespan=lifespan)
-    application.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+    hosts = lan.hosts if lan else ("127.0.0.1", "localhost")
+    origins = lan.origins if lan else ORIGINS
+    application.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
     storage = configuration.storage_dir
+
+    def allowed_origin(origin: str | None) -> bool:
+        return (lan is None) if origin is None else origin in origins
 
     @application.middleware("http")
     async def local_origin(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         origin = request.headers.get("origin")
-        if request.method not in ("GET", "HEAD", "OPTIONS") and origin and origin not in ORIGINS:
+        writes = request.method not in ("GET", "HEAD", "OPTIONS")
+        if (writes or (lan and origin is not None)) and not allowed_origin(origin):
             return PlainTextResponse("Origen no permitido", 403)
         return await call_next(request)
 
@@ -455,7 +465,7 @@ def create_app(
     @application.websocket("/ws/stream")
     async def stream(socket: WebSocket) -> None:
         origin = socket.headers.get("origin")
-        if origin and origin not in ORIGINS:
+        if not allowed_origin(origin):
             await socket.close(code=1008)
             return
         await socket.accept()
@@ -493,17 +503,17 @@ def create_app(
             return
 
     @application.websocket("/ws/live-count")
-    async def live_count(socket: WebSocket) -> None:
+    async def live_count(socket: WebSocket, surface: Surface = "wood") -> None:
         origin = socket.headers.get("origin")
-        if origin and origin not in ORIGINS:
+        if not allowed_origin(origin):
             await socket.close(code=1008)
             return
         await socket.accept()
         vision: Vision = socket.app.state.vision
-        counter = LiveCounter()
+        counter = LiveCounter(surface)
 
-        def analyze(data: bytes) -> Analyzed:
-            return vision.analyze(decode_photo(data, 960), live=True, describe=True)
+        def analyze(data: bytes) -> dict[str, object]:
+            return counter.update(decode_photo(data, 960), vision)
 
         with suppress(WebSocketDisconnect):
             while True:
@@ -512,10 +522,11 @@ def create_app(
                     return
                 if (command_text := message.get("text")) is not None:
                     try:
-                        error = counter.select(ReferenceSelection.model_validate_json(command_text))
+                        RegisterBackground.model_validate_json(command_text)
+                        error = counter.register_background()
                     except ValidationError:
-                        error = "No se pudo seleccionar la referencia."
-                    await socket.send_json({"type": "reference", "error": error})
+                        error = "No se pudo registrar la superficie."
+                    await socket.send_json({"type": "background", "error": error})
                     continue
                 frame = message.get("bytes") or b""
                 if len(frame) > 1_000_000:
@@ -524,13 +535,15 @@ def create_app(
                     continue
                 try:
                     async with socket.app.state.inference:
-                        analyzed = await run_in_threadpool(analyze, frame)
+                        response = await run_in_threadpool(analyze, frame)
                 except InvalidPhotoError as exc:
                     counter.interrupt()
                     await socket.send_json({"error": str(exc)})
                     continue
-                await socket.send_json(counter.update(analyzed))
+                await socket.send_json(response)
 
+    if lan:
+        application.mount("/", StaticFiles(directory=lan.frontend_dir, html=True), name="frontend")
     return application
 
 

@@ -16,17 +16,21 @@ export type Part = {
 export type Color = { id: number; name: string; rgb: string; bl_id?: number | null };
 export type PreviewBox = { box: Box; collision: boolean };
 export type LiveMatch = 'unclassified' | 'match' | 'piece' | 'color' | 'both' | 'uncertain';
+export type CountSurface = 'wood' | 'mint';
 export type LiveCountFrame = {
   type: 'frame';
-  frame_id: number;
+  surface: CountSurface;
   calibrated: boolean;
-  reference_active: boolean;
+  background: 'needs_registration' | 'registering' | 'ready' | null;
+  status: 'paused' | 'stabilizing' | 'tie' | 'review' | 'counting';
   count: number | null;
+  representative: number | null;
+  thumbnail: string | null;
   warning: string | null;
   detections: { box: Box; status: LiveMatch }[];
 };
-export type ReferenceSelection = { type: 'select_reference'; frame_id: number; index: number };
-export type ReferenceReply = { type: 'reference'; error: string | null };
+export type BackgroundCommand = { type: 'register_background' };
+export type BackgroundReply = { type: 'background'; error: string | null };
 
 export type Detection = PreviewBox & {
   id: string;

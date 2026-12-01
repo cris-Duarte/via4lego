@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ReferenceReply, ReferenceSelection } from './api';
+import type { BackgroundReply, BackgroundCommand } from './api';
 
 export function frameBlob(video: HTMLVideoElement, canvas: HTMLCanvasElement, limit: number, quality: number) {
   const scale = Math.min(1, limit / Math.max(video.videoWidth, video.videoHeight));
@@ -16,7 +16,7 @@ export function useCameraStream<T>(endpoint: string, allowUpload = false) {
   const source = useRef<MediaStream | null>(null);
   const lifecycle = useRef(0);
   const socketRef = useRef<WebSocket | null>(null);
-  const [referenceReply, setReferenceReply] = useState<ReferenceReply | null>(null);
+  const [backgroundReply, setBackgroundReply] = useState<BackgroundReply | null>(null);
   const [running, setRunning] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [aspect, setAspect] = useState(16 / 10);
@@ -42,7 +42,7 @@ export function useCameraStream<T>(endpoint: string, allowUpload = false) {
           setRunning(false);
           setPreview(null);
           setFps(null);
-          setReferenceReply(null);
+          setBackgroundReply(null);
           setNotice('La cámara se desconectó.');
         }
       };
@@ -55,6 +55,8 @@ export function useCameraStream<T>(endpoint: string, allowUpload = false) {
   useEffect(() => {
     const video = camera.current;
     if (!running || !video) return;
+    setPreview(null);
+    setBackgroundReply(null);
     const canvas = document.createElement('canvas');
     let active = true;
     let pending = false;
@@ -82,9 +84,9 @@ export function useCameraStream<T>(endpoint: string, allowUpload = false) {
       };
       socket.onmessage = ({ data }) => {
         if (!active) return;
-        const result = JSON.parse(String(data)) as (T & { type?: 'frame'; error?: string }) | ReferenceReply;
-        if (result.type === 'reference') {
-          setReferenceReply(result);
+        const result = JSON.parse(String(data)) as (T & { type?: 'frame'; error?: string }) | BackgroundReply;
+        if (result.type === 'background') {
+          setBackgroundReply(result);
           if (!result.error) setPreview(null);
           return;
         }
@@ -118,7 +120,7 @@ export function useCameraStream<T>(endpoint: string, allowUpload = false) {
         pending = false;
         setPreview(null);
         setFps(null);
-        setReferenceReply(null);
+        setBackgroundReply(null);
         setPreviewError(true);
         reconnect = window.setTimeout(connect, 1600);
       };
@@ -183,7 +185,7 @@ export function useCameraStream<T>(endpoint: string, allowUpload = false) {
     setConnecting(false);
     setPreview(null);
     setFps(null);
-    setReferenceReply(null);
+    setBackgroundReply(null);
     setPreviewError(false);
   }
 
@@ -227,16 +229,16 @@ export function useCameraStream<T>(endpoint: string, allowUpload = false) {
     if (video.videoHeight) setAspect(video.videoWidth / video.videoHeight);
   }
 
-  function sendControl(message: ReferenceSelection) {
+  function sendControl(message: BackgroundCommand) {
     const socket = socketRef.current;
     if (socket?.readyState !== WebSocket.OPEN) return false;
-    setReferenceReply(null);
+    setBackgroundReply(null);
     socket.send(JSON.stringify(message));
     return true;
   }
 
   return {
     camera, running, connecting, aspect, updateAspect, preview, fps, devices, device,
-    notice, previewError, start, stop, sendControl, referenceReply,
+    notice, previewError, start, stop, sendControl, backgroundReply,
   };
 }
